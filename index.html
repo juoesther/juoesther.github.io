@@ -569,6 +569,8 @@ label.seg-btn { display: inline-flex; align-items: center; }
 .us-code { display: inline-block; padding: 0 6px; border-radius: 4px; background: var(--surface-3); color: var(--ink-2); font-size: 12px; font-weight: 600; font-family: ui-monospace, Consolas, monospace; }
 .us-code-line { margin: -4px 0 0; font-size: 13px; color: var(--ink-2); }
 .us-code-line b { font-family: ui-monospace, Consolas, monospace; color: var(--accent-strong); }
+.us-code-note { margin: -6px 0 0; padding: 6px 10px; border-radius: 6px; background: var(--surface-2); font-size: 12.5px; color: var(--ink-2); }
+.us-code-note b { font-family: ui-monospace, Consolas, monospace; }
 /* 과제 관리 > 메일송부현황 가져오기 > 요청자 표기 맞추기 */
 .ml-fix-tbl select.inp { min-width: 200px; max-width: 320px; }
 .ml-fix-done { margin: 0; font-size: 13px; color: var(--good-ink); font-weight: 600; }
@@ -984,7 +986,7 @@ var Logic_ = (function () {
   /* ---------- 과제(사업) ---------- */
   // 서버 코드 지문: build.ps1이 서버 쪽 코드(logic·supa-core·서버 입구)로 만든 값을 넣음. 화면 파일과 서버에 같은 값이 들어감
   // 서버가 돌려준 값이 화면과 다르면(서버를 다시 Deploy하지 않음) 화면이 PI·PM에게 알려 줌
-  var SERVER_BUILD = '816aa1ae2164';
+  var SERVER_BUILD = '151915bc208a';
   var KINDS = ['연구', '유지보수']; // 화면에서는 '연구' → ‘연구사업’으로 보여 줌
   var RESEARCH_TYPES = ['연구용역', '일반용역', '출연과제', '정책연구']; // 연구사업 종류
   function kindOf(p) { return p && p.kind === '연구' ? '연구' : '유지보수'; }
@@ -1028,7 +1030,8 @@ var Logic_ = (function () {
         ['category', '연구사업 종류'], // 연구사업(구분 '연구')의 종류: 연구용역·일반용역·출연과제·정책연구
         ['mainMembers', '주실무자'],   // 참여자 중 PEO 주실무자 (나머지 PEO는 부실무자, PMO는 PMO로 표시)
         ['contract', '계약형태'],      // 주관·세부·위탁·공동·단독·하도급계약
-        ['hideBoard', '현황숨김']]     // 'Y': 전체 진행현황(연간 계획표)·RFP 관리에서 안 보이게 (데이터는 그대로)
+        ['hideBoard', '현황숨김'],     // 'Y': 전체 진행현황(연간 계획표)·RFP 관리에서 안 보이게 (데이터는 그대로)
+        ['reportOpen', '종료후업무보고']] // 'Y': 과제 기간이 끝나도 업무보고의 사업 고르기에 남김 (미진행 과제에는 안 나옴)
     },
     records: {
       sheet: '진행기록', key: 'id',
@@ -1444,7 +1447,7 @@ var Logic_ = (function () {
             no: str(p.no), fullName: str(p.fullName), ministry: str(p.ministry), field: str(p.field), leader: str(p.leader),
             teamLead: str(p.teamLead),
             category: kindOf(p) === '유지보수' ? '일반용역' : str(p.category), mainMembers: splitNames(p.mainMembers), contract: str(p.contract),
-            hideBoard: str(p.hideBoard) === 'Y'
+            hideBoard: str(p.hideBoard) === 'Y', reportOpen: str(p.reportOpen) === 'Y'
           };
         }).sort(byName),
         users: visibleUsers.map(function (x) {
@@ -1471,8 +1474,12 @@ var Logic_ = (function () {
           store.list('reports').forEach(function (r) { if (sharedReport(r)) team[r.id] = true; });
           return store.list('reportLogs').filter(function (x) { return team[x.reportId]; }).map(function (x) { return clean('reportLogs', x); });
         })() : [],
-        // 업무보고의 사업 고르기: 담당이 아니어도 고를 수 있게 전체 과제 이름 (이름·구분·순서만)
-        reportProjects: biz ? projects.map(function (p) { return { name: p.name, kind: kindOf(p), no: str(p.no) }; }) : [],
+        // 업무보고의 사업 고르기: 담당이 아니어도 고를 수 있게 전체 과제 이름 (이름·구분·순서·종료일만)
+        // 종료일: 기간이 끝난 과제는 업무보고(담당과제·미진행 과제·사업 고르기)에서 뺌
+        // reportOpen: 기간이 끝나도 사업 고르기에는 남김 (미진행 과제에는 안 나옴)
+        reportProjects: biz ? projects.map(function (p) {
+          return { name: p.name, kind: kindOf(p), no: str(p.no), endDate: cleanDate(p.endDate), reportOpen: str(p.reportOpen) === 'Y' };
+        }) : [],
         outcomes: pick('outcomes', mineSet), // 성과관리: 볼 수 있는 과제만
         mails: canSeeMail(u) ? store.list('mails').map(function (x) { return clean('mails', x); }) : [], // 메일 송부 현황
         mailLogs: canSeeMail(u) ? store.list('mailLogs').map(function (x) { return clean('mailLogs', x); }) : [],
@@ -1653,9 +1660,11 @@ var Logic_ = (function () {
         if (contract && CONTRACT_TYPES.indexOf(contract) < 0) fail('계약형태를 다시 골라 주세요.');
         // 전체 진행현황·RFP에서 숨기기: 안 보내면 기존 값 유지
         var hideBoard = p.hideBoard === undefined || p.hideBoard === null ? (prev && str(prev.hideBoard) === 'Y' ? 'Y' : '') : (p.hideBoard === true || p.hideBoard === 'Y' ? 'Y' : '');
+        // 기간이 끝나도 업무보고에서 고르기: 안 보내면 기존 값 유지 (PMO·PM 화면에는 칸이 없음)
+        var reportOpen = p.reportOpen === undefined || p.reportOpen === null ? (prev && str(prev.reportOpen) === 'Y' ? 'Y' : '') : (p.reportOpen === true || p.reportOpen === 'Y' ? 'Y' : '');
         var fields = {
           name: name, members: joinNames(members), kind: kind, startDate: startDate, endDate: endDate,
-          category: category, mainMembers: joinNames(mains), contract: contract, hideBoard: hideBoard,
+          category: category, mainMembers: joinNames(mains), contract: contract, hideBoard: hideBoard, reportOpen: reportOpen,
           no: validateText(keep('no'), '번호', 10, false), fullName: validateText(keep('fullName'), '과제명', 200, false),
           ministry: validateText(keep('ministry'), '부처', 50, false), field: validateText(keep('field'), '분야', 50, false),
           leader: validateText(keep('leader'), '연구책임자', 50, false), teamLead: validateText(keep('teamLead'), '이행팀장', 50, false)
@@ -5067,10 +5076,12 @@ var Logic_ = (function () {
     return true;
   }
   function pjFiltered() { var f = S.pj; return !!(String(f.q || '').trim() || f.kind || f.ministry || f.contract || f.year); }
+  // 기간이 지난 과제 잠깐 보기: 공통 설정(숨기기)은 그대로 두고 이 화면에서 나만 잠깐 보임 (끝난 과제를 열어 고칠 때)
+  var PJ_PEEK_ENDED = false;
   function adminProjects() {
     var all = S.data.projects.filter(function (p) { return L.canManageProject(S.user, p.kind); });
     var hiddenN = pjHideEnded() ? all.filter(projectEnded).length : 0;
-    var shown = pjHideEnded() ? all.filter(function (p) { return !projectEnded(p); }) : all.slice();
+    var shown = pjHideEnded() && !PJ_PEEK_ENDED ? all.filter(function (p) { return !projectEnded(p); }) : all.slice();
     var list = shown.filter(projectMatches).sort(projOrder);
     var f = S.pj, canResearch = L.canManageProject(S.user, '연구');
     // 구분 고르기: 표의 구분 칸과 같게 (PMO·PM은 유지보수 과제만 있어서 안 보임)
@@ -5106,6 +5117,7 @@ var Logic_ = (function () {
               ' aria-label="' + esc(p.name) + ' 순서 바꾸기"><svg width="12" height="16" viewBox="0 0 12 16" aria-hidden="true"><g fill="currentColor"><circle cx="3" cy="3" r="1.5"/><circle cx="9" cy="3" r="1.5"/><circle cx="3" cy="8" r="1.5"/><circle cx="9" cy="8" r="1.5"/><circle cx="3" cy="13" r="1.5"/><circle cx="9" cy="13" r="1.5"/></g></svg></button></td>' +
             '<td style="min-width:200px;max-width:280px;white-space:normal"><b class="pj-name">' + esc(p.name) + '</b>' +
               (p.hideBoard ? ' <span class="tag pj-hidden-tag" title="전체 진행현황·RFP 관리에서 숨긴 과제">현황 숨김</span>' : '') +
+              (!pmo && p.reportOpen ? ' <span class="tag pj-hidden-tag" title="기간이 끝나도 업무보고의 사업 목록에서 고를 수 있어요 (미진행 과제에는 안 나와요)">업무보고 계속</span>' : '') +
               (p.fullName ? '<div class="hint">' + esc(p.fullName) + '</div>' : '') + '</td>' +
             '<td>' + projKindChips(p) + '</td>' +
             '<td>' + ministryChip(p.ministry) + '</td><td>' + contractChip(p.contract) + '</td>' +
@@ -5115,7 +5127,9 @@ var Logic_ = (function () {
         }).join('') + '</tbody></table></div>'
       : '<div class="empty"><strong>' + (pjFiltered() && shown.length ? '조건에 맞는 과제가 없어요' : all.length ? '진행 중인 과제가 없어요' : '등록된 과제가 없어요') + '</strong></div>';
     return filters + '<section class="panel"><div class="panel-head"><h2>연구사업</h2><span class="count">' + list.length + '개' + (pjFiltered() ? ' (전체 ' + shown.length + '개 중)' : '') + '</span>' +
-      (hiddenN ? '<span class="count">(기간이 지난 과제 ' + hiddenN + '개 숨김)</span>' : '') +
+      (hiddenN ? (PJ_PEEK_ENDED
+        ? '<span class="count">(기간이 지난 과제 ' + hiddenN + '개 함께 보는 중)</span><button class="btn sm" data-act="pj-peek-ended" title="다시 숨겨요">다시 숨기기</button>'
+        : '<span class="count">(기간이 지난 과제 ' + hiddenN + '개 숨김)</span><button class="btn sm" data-act="pj-peek-ended" title="이 화면에서 나만 잠깐 봐요. 다른 사람 화면과 공통 설정은 그대로예요">잠깐 보기</button>') : '') +
       (pjFiltered() ? '<button class="btn sm" data-act="pj-reset">검색 조건 초기화</button>' : '') +
       '<span class="spacer"></span><button class="btn primary" data-act="new-project">+ 과제 추가</button></div>' + table + '</section>';
   }
@@ -5156,6 +5170,9 @@ var Logic_ = (function () {
       // PMO·PM에게는 안 보임 (보내지 않으면 서버가 기존 값 유지)
       (pmoView() ? '' : '<label class="check pj-hide"><input type="checkbox" name="hideBoard"' + (p && p.hideBoard ? ' checked' : '') + '> <b>전체 진행현황·RFP에서 숨기기</b>' +
         ' <span class="hint">연간 계획표·RFP 관리에 안 보여요. 기록과 RFP 데이터는 그대로예요</span></label>') +
+      // 기간이 끝나도 업무보고에서 고르기: 종료 뒤 마무리 업무(정산·최종보고 등)를 쓸 수 있게. 미진행 과제에는 안 나옴
+      (pmoView() ? '' : '<label class="check pj-hide"><input type="checkbox" name="reportOpen"' + (p && p.reportOpen ? ' checked' : '') + '> <b>기간이 끝나도 업무보고에서 고르기</b>' +
+        ' <span class="hint">종료일이 지나도 일간·주간 업무의 사업 목록에 남아요. 미진행 과제에는 나오지 않아요</span></label>') +
       '<div class="fld"><span class="lbl">참여 팀원 <span class="hint" id="member-hint"></span></span><div id="member-grid"></div></div></form>';
     // 삭제는 수정 창 아래 왼쪽에 (기록·작업·RFP·성과가 있는 과제는 지울 수 없어 안내만)
     var del = !p ? '' : (!hasMaint && !hasBiz)
@@ -5213,6 +5230,7 @@ var Logic_ = (function () {
       };
       payload.category = curCat();
       if (form.hideBoard) payload.hideBoard = form.hideBoard.checked; // PMO·PM은 칸이 없어 보내지 않음 → 기존 값 유지
+      if (form.reportOpen) payload.reportOpen = form.reportOpen.checked;
       payload.mainMembers = mains.filter(function (n) { return payload.members.indexOf(n) >= 0; });
       ['no', 'fullName', 'ministry', 'contract', 'leader', 'teamLead'].forEach(function (k) { if (form[k]) payload[k] = form[k].value.trim(); });
       if (!payload.name) { toast('과제 약어를 입력해 주세요.', 'error'); form.name.focus(); return; }
@@ -5382,7 +5400,9 @@ var Logic_ = (function () {
       // 직위·약칭: 권한과 상관없음 (본인 계정도 바꿀 수 있음). 업무보고 복사에서 [약칭+직위 알파벳]으로 나옴 (예: [1t], [표d])
       '<div class="form-grid"><label class="fld"><span class="lbl">직위</span><select class="inp" name="rank">' + options(L.RANKS.map(function (r) { return [r, r + ' (' + L.RANK_CODES[r] + ')']; }), u ? u.rank || '' : '', '선택 안 함') + '</select></label>' +
       '<label class="fld"><span class="lbl">약칭 <span class="hint">업무보고 복사용 짧은 이름 · 비우면 이름 그대로</span></span><input class="inp" name="alias" maxlength="10" value="' + esc(u ? u.alias || '' : '') + '" placeholder="예: 1, 표, 주"></label></div>' +
-      '<p class="us-code-line">업무보고 복사 표기: <b id="user-code"></b> <span class="hint">약칭 + 직위 알파벳 (실장 s · 팀장 t · 부장 b · 차장 c · 과장 k · 대리 d · 주임 j · 연구원 y)</span></p>' +
+      '<p class="us-code-line">표기 (업무보고 복사 · 메일 요청자): <b id="user-code"></b> <span class="hint">약칭 + 직위 알파벳 (실장 s · 팀장 t · 부장 b · 차장 c · 과장 k · 대리 d · 주임 j · 연구원 y)</span></p>' +
+      // 진급 등으로 직위·약칭을 바꿀 때: 바꾼 뒤 새로 쓰는 메일부터 새 표기, 이미 쓴 메일은 그대로
+      (u ? '<p class="us-code-note" id="user-code-note" hidden></p>' : '') +
       '<label class="fld"><span class="lbl">' + (u ? '새 비밀번호 <span class="hint">바꿀 때만 입력 · 바꾸면 그 사람의 기존 접속이 끊겨요</span>' : '초기 비밀번호 <em>*</em> <span class="hint">4자 이상 · 본인에게 따로 알려 주세요</span>') + '</span><input class="inp" type="password" name="password" autocomplete="new-password"></label>' +
       (u && !self ? '<label class="check"><input type="checkbox" name="active"' + (u.active ? ' checked' : '') + '> 사용 중 <span class="hint">끄면 로그인할 수 없어요 (기록은 그대로 남아요)</span></label>' : '') +
       '<div class="fld" id="user-projects"><span class="lbl">참여 과제</span><div id="user-project-grid"></div>' +
@@ -5410,7 +5430,14 @@ var Logic_ = (function () {
     // 업무보고 복사 표기 미리보기: [약칭(없으면 이름) + 직위 알파벳]
     function showCode() {
       var nm = u ? u.name : (form.name.value.trim() || '이름');
-      $('#user-code', m).textContent = '[' + personCode({ name: nm, alias: form.alias.value.trim(), rank: form.rank.value }) + ']';
+      var code = personCode({ name: nm, alias: form.alias.value.trim(), rank: form.rank.value });
+      $('#user-code', m).textContent = '[' + code + ']';
+      var note = $('#user-code-note', m);
+      if (note) {
+        var before = personCode(u);
+        note.hidden = code === before;
+        note.innerHTML = code === before ? '' : '<b>' + esc(before) + '</b> → <b>' + esc(code) + '</b> · 저장한 뒤 새로 쓰는 메일 요청자부터 새 표기로 들어가요. 이미 쓴 메일은 예전 표기 그대로 남아요.';
+      }
     }
     showCode();
     form.addEventListener('input', function (e) { if (e.target.name === 'alias' || e.target.name === 'name') showCode(); });
@@ -7365,8 +7392,33 @@ var Logic_ = (function () {
     var list = (S.data.reportProjects && S.data.reportProjects.length ? S.data.reportProjects : S.data.projects).slice();
     return list.sort(projOrder);
   }
-  function rpAssigned(name) {
-    return S.data.projects.filter(function (p) { return p.members.indexOf(name) >= 0; }).sort(projOrder).map(function (p) { return p.name; });
+  /* 과제 기간이 끝난 과제는 업무보고에서 뺌
+   *  - 미진행 과제·진행사항 없는 사업: 끝난 과제는 늘 뺌
+   *  - 사업 고르기·담당과제·AI 지시문: 끝난 과제는 빼되, 과제 관리에서 ‘기간이 끝나도 업무보고에서 고르기’를 켠 과제는 남김
+   * 기준은 보고 날짜: 일간은 그날, 주간은 그 주 월요일. 종료일이 그 날짜보다 앞이면 끝난 과제
+   * → 지난 날짜를 보면 그때 진행 중이던 과제는 그대로 보임. 이미 쓴 업무의 사업 이름은 그대로 남음 */
+  function rpProjInfo(name) {
+    var a = (S.data.reportProjects || []).filter(function (p) { return p.name === name; })[0] || {};
+    var b = (S.data.projects || []).filter(function (p) { return p.name === name; })[0] || {};
+    return { endDate: a.endDate !== undefined ? a.endDate : b.endDate, reportOpen: !!(a.reportOpen || b.reportOpen) };
+  }
+  // 그 날짜에 기간이 끝나지 않은 과제인지
+  function rpActiveOn(name, d, kind) {
+    var end = rpProjInfo(name).endDate, base = kind === '주간' ? L.mondayOf(d) : d;
+    return !L.isDate(end) || end >= base;
+  }
+  // 업무를 쓸 사업으로 고를 수 있는지: 끝나지 않았거나, 끝나도 고르기로 켜 둔 과제
+  function rpPickable(name, d, kind) { return rpActiveOn(name, d, kind) || rpProjInfo(name).reportOpen; }
+  function rpOpenProjects(d, kind) { return rpProjects().filter(function (p) { return rpPickable(p.name, d, kind); }); }
+  // 담당과제: 내가 참여한 과제 중 고를 수 있는 것
+  function rpAssigned(name, d, kind) {
+    d = d || today();
+    return S.data.projects.filter(function (p) { return p.members.indexOf(name) >= 0 && rpPickable(p.name, d, kind); })
+      .sort(projOrder).map(function (p) { return p.name; });
+  }
+  // 미진행 과제: 담당과제 중 그 범위에 쓴 업무가 없는 것. 기간이 끝난 과제는 고르기를 켜 두었어도 늘 뺌
+  function rpIdleOf(name, d, kind, g) {
+    return rpAssigned(name, d, kind).filter(function (p) { return !g.by[p] && rpActiveOn(p, d, kind); });
   }
 
   /* ---------- 항목 모으기 ---------- */
@@ -7462,8 +7514,8 @@ var Logic_ = (function () {
   /* ---------- 업무보고 (이행내용): 사람별 ---------- */
   // onlyDone: 전체 현황(사람별)은 이행내용만 (담당과제·미진행 과제 없이)
   function rpNarrative(name, d, withHead, kind, onlyDone) {
-    var items = rpItems(name, d, kind || '일간'), g = rpGroup(items, 'project'), assigned = onlyDone ? [] : rpAssigned(name);
-    var idle = assigned.filter(function (p) { return !g.by[p]; });
+    var items = rpItems(name, d, kind || '일간'), g = rpGroup(items, 'project'), assigned = onlyDone ? [] : rpAssigned(name, d, kind || '일간');
+    var idle = onlyDone ? [] : rpIdleOf(name, d, kind || '일간', g);
     var done = g.order.length ? g.order.map(function (pn) {
       return '<div class="rp-proj">[' + esc(pn) + ']</div>' + g.by[pn].slice().sort(rpByOrder).map(function (t) {
         return '<div class="rp-line">- ' + esc(t.content) + (t.note ? ' <span class="rp-nt">(' + esc(t.note) + ')</span>' : '') + '</div>';
@@ -7501,7 +7553,7 @@ var Logic_ = (function () {
   function rpSheetOn() { return Backend.mode === 'supabase' && !!S.user && !!S.data && seesBiz(); }
   function rpSheetPayload(d) {
     var me = S.user.name, g = rpGroup(rpItems(me, d, '일간'), 'project');
-    var idle = rpAssigned(me).filter(function (p) { return !g.by[p]; });
+    var idle = rpIdleOf(me, d, '일간', g);
     return { date: d, text: rpCopyText([me], d, false), idle: rpIdleLine(idle) };
   }
   // 데이터가 새로 들어올 때마다 (initial: 로그인·처음 불러옴 → 기준만 잡고 보내지 않음)
@@ -7560,12 +7612,13 @@ var Logic_ = (function () {
     var items = members.reduce(function (a, n) { return a.concat(rpItems(n, d, kind)); }, []);
     return rpGroup(items, 'project');
   }
-  // 이 범위에 업무가 없는 사업 (참여자가 있는 사업만)
-  function rpIdleProjects(g) {
-    return S.data.projects.filter(function (p) { return p.members.length && !g.by[p.name]; }).sort(projOrder).map(function (p) { return p.name; });
+  // 이 범위에 업무가 없는 사업 (참여자가 있고, 그 날짜에 기간이 끝나지 않은 사업만)
+  function rpIdleProjects(g, d, kind) {
+    return S.data.projects.filter(function (p) { return p.members.length && !g.by[p.name] && rpActiveOn(p.name, d, kind); })
+      .sort(projOrder).map(function (p) { return p.name; });
   }
   function rpProjectCards(members, d, kind) {
-    var g = rpByProject(members, d, kind), idle = rpIdleProjects(g);
+    var g = rpByProject(members, d, kind), idle = rpIdleProjects(g, d, kind);
     var cards = g.order.map(function (pn) {
       var byA = rpGroup(g.by[pn], 'author');
       return '<div class="rp-board-card"><div class="rp-rep-h">[' + esc(pn) + '] <span class="count">' + g.by[pn].length + '건</span></div>' +
@@ -7579,7 +7632,7 @@ var Logic_ = (function () {
       (idle.length ? '<div class="rp-board-card rp-idle"><div class="rp-rep-h">진행사항 없는 사업</div><div class="rp-line">* ' + esc(idle.join(', ')) + '</div></div>' : '');
   }
   function rpCopyByProject(members, d, kind) {
-    var g = rpByProject(members, d, kind), idle = rpIdleProjects(g);
+    var g = rpByProject(members, d, kind), idle = rpIdleProjects(g, d, kind);
     var txt = g.order.map(function (pn) {
       var byA = rpGroup(g.by[pn], 'author');
       return '[' + pn + ']\n' + byA.order.map(function (a) { return '[' + personCodeOf(a) + ']\n' + byA.by[a].slice().sort(rpByOrder).map(rpLine).join('\n'); }).join('\n');
@@ -7656,8 +7709,8 @@ var Logic_ = (function () {
   // Claude(또는 다른 AI)에 넣을 지시문: 자유롭게 쓴 업무를 위 형식으로 정리하게 함
   // team: 팀 업무 붙여넣기용 (최근 문장도 팀 업무에서, 내 담당 사업은 빼고)
   function rpPromptText(kind, team) {
-    var names = rpProjects().map(function (p) { return p.name; });
-    var mine = team ? [] : rpAssigned(S.user.name);
+    var names = rpOpenProjects(rpDay(), kind).map(function (p) { return p.name; });   // 기간이 끝난 과제는 빼고 알려 줌 (고르기를 켠 과제는 남김)
+    var mine = team ? [] : rpAssigned(S.user.name, rpDay(), kind);
     var since = rpAddDays(today(), -30), seen = {}, recent = [];
     (S.data.reports || []).filter(function (r) {
       return !r.linkKey && (team ? r.team === 'Y' : r.team !== 'Y' && r.author === S.user.name) && r.date >= since && r.project;
@@ -7791,7 +7844,12 @@ var Logic_ = (function () {
   // daily: 주간 업무 칸 (완료일 때 일간에 넣을지 묻는 칸을 함께 그림)
   function rpFields(r, defDeadline, daily) {
     // 사업 기본값: 마지막에 고른 사업, 없으면 목록의 첫 사업. ‘기타 (사업 없음)’는 목록 맨 아래
-    var projs = rpProjects(), cur = r ? r.project : (S.rp.lastProject || (projs[0] ? projs[0].name : ''));
+    // 고를 수 있는 사업: 보고 날짜에 기간이 끝나지 않은 과제 + 과제 관리에서 ‘기간이 끝나도 업무보고에서 고르기’를 켠 과제
+    // (이미 끝난 과제로 쓴 업무를 고칠 때는 그 사업도 남겨 둠)
+    var day = r && r.date ? r.date : rpDay(), kind = r ? r.kind : S.rp.kind;
+    var projs = rpOpenProjects(day, kind);
+    var last = S.rp.lastProject && projs.some(function (p) { return p.name === S.rp.lastProject; }) ? S.rp.lastProject : '';
+    var cur = r ? r.project : (last || (projs[0] ? projs[0].name : ''));
     var opts = projs.map(function (p) { return [p.name, p.name]; });
     if (cur && !projs.some(function (p) { return p.name === cur; })) opts.push([cur, cur]);
     var st = r ? r.status : '진행중', prog = r ? (+r.progress || 0) : 0;
@@ -7976,7 +8034,7 @@ var Logic_ = (function () {
       }).join('') + '</div></div>' +
       (mode === 'paste' ? rpPasteBox(d, kind) :
         '<form class="form rp-form-box rp-pad" id="rp-form" data-kind="' + esc(kind) + '" autocomplete="off" novalidate>' +
-        rpFields(dr ? { project: dr.project, deadline: dl, content: dr.content, note: dr.note, status: dr.status, progress: dr.progress } : null, dl, kind === '주간') +
+        rpFields(dr ? { project: dr.project, deadline: dl, content: dr.content, note: dr.note, status: dr.status, progress: dr.progress, kind: kind } : null, dl, kind === '주간') +
         '<button type="button" class="btn primary" data-act="rp-add">＋ 추가 (' + esc(rpScopeLabel()) + ' · ' + kind + ')</button></form>') + '</section>';
     // 내 진행현황: 과제별로 묶어서 (과제 순서대로, 과제 안에서는 내가 쓴 것 → 주간에서 넘어온 것 → 연동 순)
     var g = rpGroup(own.slice().sort(rpByOrder).concat(fromWeek, linked), 'project');
@@ -8865,11 +8923,8 @@ var Logic_ = (function () {
           return '<label class="check"><input type="checkbox" name="dbDev" value="' + d + '"' + (dd.indexOf(d) >= 0 ? ' checked' : '') + '> ' + d + '</label>';
         }).join('') + '</div></div></div>' +
         '<div class="form-grid four"><label class="fld"><span class="lbl">요청일' + REQ + '</span><input type="date" class="inp" name="requestDate" value="' + esc(v.requestDate) + '"></label>' +
-        // 요청자: 다른 사람 대신 쓸 때 고를 수 있게 PI·PEO 사용자의 약칭+직위를 자동완성으로 보여 줌
-        '<label class="fld"><span class="lbl">요청자' + REQ + '</span><input class="inp" name="requester" maxlength="50" list="ml-req-codes" value="' + esc(v.requester) + '">' +
-        '<datalist id="ml-req-codes">' + (S.data.users || []).filter(function (u) { return u.org !== 'PMO' && u.active !== false; }).map(function (u) {
-          return '<option value="' + esc(personCode(u)) + '">' + esc(u.name) + '</option>';
-        }).join('') + '</datalist></label>' +
+        // 요청자: 그냥 글자 칸 (저장한 값은 그때의 표기로 남음. 나중에 직위가 바뀌어도 예전 메일은 그대로)
+        '<label class="fld"><span class="lbl">요청자' + REQ + '</span><input class="inp" name="requester" maxlength="50" value="' + esc(v.requester) + '"></label>' +
         '<label class="fld"><span class="lbl">유형' + REQ + '</span><select class="inp" name="type">' + options(types, v.type) + '</select></label>' +
         '<label class="fld"><span class="lbl">사업명' + REQ + '</span><select class="inp" name="project">' + options(projs, v.project) + '</select></label></div>' +
         '<label class="fld"><span class="lbl">제목' + REQ + '</span><input class="inp" name="title" maxlength="200" value="' + esc(v.title) + '"></label>' +
@@ -9013,18 +9068,36 @@ var Logic_ = (function () {
     var peo = users.filter(function (u) { return u.org !== 'PMO'; });
     return mlGuessIn(v, peo) || (peo.length < users.length ? mlGuessIn(v, users) : '');
   }
+  function mlRankLetters() { return mlRankWords().map(function (r) { return L.RANK_CODES[r]; }); }
+  // 값 끝에 적힌 직위 떼어 내기: ‘이주영 대리’ → { base: 이주영, letter: d }, ‘김나영d’ → { base: 김나영, letter: d }
+  // 그때 적힌 직위는 그대로 살려서 바꿈 (진급 전 메일이 진급 후 직위로 바뀌지 않게)
+  function mlSplitRank(v) {
+    v = String(v || '').replace(/\s+/g, '');
+    var ranks = mlRankWords();
+    for (var i = 0; i < ranks.length; i++) {
+      if (v.length > ranks[i].length && v.slice(-ranks[i].length) === ranks[i]) return { base: v.slice(0, -ranks[i].length), letter: L.RANK_CODES[ranks[i]] };
+    }
+    if (v.length > 1 && mlRankLetters().indexOf(v.slice(-1)) >= 0) return { base: v.slice(0, -1), letter: v.slice(-1) };
+    return { base: v, letter: '' };
+  }
+  // 이미 약칭+직위 형식인 값인지 (지금 직위든 진급 전 직위든). 예: 주y·주d 모두 이주영의 표기 → 맞추기 대상 아님
+  function mlIsCode(v, users) {
+    return users.some(function (u) {
+      if (personCode(u) === v) return true;
+      var base = u.alias || u.name;
+      return v.length === base.length + 1 && v.indexOf(base) === 0 && mlRankLetters().indexOf(v.slice(-1)) >= 0;
+    });
+  }
+  // 바꿀 표기: 값에 직위가 적혀 있으면 그 직위, 없으면(나·이주영 등) 지금 직위
+  function mlCodeFor(u, from) {
+    return (u.alias || u.name) + (mlSplitRank(from).letter || L.RANK_CODES[u.rank] || '');
+  }
   function mlGuessIn(v, users) {
     v = String(v || '').replace(/\s+/g, '');
     if (!v) return '';
-    var ranks = mlRankWords(), letters = ranks.map(function (r) { return L.RANK_CODES[r]; });
     function one(list) { return list.length === 1 ? list[0].name : ''; }
-    function stripRank(s) {
-      for (var i = 0; i < ranks.length; i++) if (s.length > ranks[i].length && s.slice(-ranks[i].length) === ranks[i]) return s.slice(0, -ranks[i].length);
-      if (s.length > 1 && letters.indexOf(s.slice(-1)) >= 0) return s.slice(0, -1);   // 예전 직위 알파벳(김d → 김)
-      return s;
-    }
-    var tries = [v];
-    if (stripRank(v) !== v) tries.push(stripRank(v));
+    var tries = [v], base = mlSplitRank(v).base;
+    if (base !== v) tries.push(base);
     for (var t = 0; t < tries.length; t++) {
       var w = tries[t], hit;
       if ((hit = one(users.filter(function (u) { return u.name === w; })))) return hit;           // 이름 그대로
@@ -9034,13 +9107,13 @@ var Logic_ = (function () {
     }
     return '';
   }
-  // 바꿀 후보: 요청자 값별 건수. 이미 누군가의 약칭+직위와 같은 값은 뺌
+  // 바꿀 후보: 요청자 값별 건수. 이미 약칭+직위 형식인 값(진급 전 직위 포함)은 뺌 → 예전 기록은 그대로 둠
   function mlReqGroups() {
-    var users = mlActiveUsers(), codes = {}, cnt = {};
-    users.forEach(function (u) { codes[personCode(u)] = true; });
+    var users = mlActiveUsers(), skip = {}, cnt = {};
     mlAll().forEach(function (x) {
       var v = String(x.requester || '');
-      if (!v.trim() || codes[v]) return;
+      if (!v.trim() || skip[v]) return;
+      if (!cnt[v] && mlIsCode(v, users)) { skip[v] = true; return; }
       cnt[v] = (cnt[v] || 0) + 1;
     });
     return Object.keys(cnt).map(function (v) { return { from: v, count: cnt[v], guess: mlGuessUser(v, users) }; })
@@ -9051,33 +9124,35 @@ var Logic_ = (function () {
     var noCode = users.filter(function (u) { return u.org === 'PEO' && u.active !== false && !u.alias && !u.rank; }).length;
     var head = '<div class="card"><div class="card-head"><h2>요청자 표기 맞추기 <span class="h-sub">PI만</span></h2></div>' +
       '<p class="hint" style="margin-top:0">이미 들어간 메일의 요청자를 <b>약칭+직위 알파벳</b>(예: 1t, 표d)으로 한꺼번에 바꿔요. ' +
-      '약칭·직위는 <b>과제 관리 &gt; 사용자</b>에서 정해요. 새로 쓰는 메일 기록은 쓰는 사람의 표기가 자동으로 들어가요.' +
+      '약칭·직위는 <b>과제 관리 &gt; 사용자</b>에서 정해요. 새로 쓰는 메일 기록은 쓰는 사람의 표기가 자동으로 들어가요. ' +
+      '이미 약칭+직위로 적힌 값은 진급 전 직위(예: 주y)여도 목록에 나오지 않고 그대로 남아요.' +
       (noCode ? ' <span class="warn-text">약칭·직위가 없는 사용자 ' + noCode + '명은 이름 그대로 들어가요.</span>' : '') + '</p>';
     if (!groups.length) return head + '<p class="ml-fix-done">모든 메일의 요청자가 약칭+직위로 맞춰져 있어요.</p></div>';
     // 고르기 목록: PI·PEO 사람 먼저, PMO는 뒤에 (이름 순 유지)
     var opts = users.filter(function (u) { return u.org !== 'PMO'; }).concat(users.filter(function (u) { return u.org === 'PMO'; }))
-      .map(function (u) { return [u.name, u.name + ' → ' + personCode(u) + (u.active === false ? ' (사용 안 함)' : '')]; });
+      .map(function (u) { return [u.name, u.name + (u.active === false ? ' (사용 안 함)' : '')]; });   // 바뀔 표기는 옆 칸에 (값에 적힌 직위에 따라 달라짐)
     var rows = groups.map(function (g, i) {
       return '<tr><td><b>' + esc(g.from) + '</b></td><td class="num">' + g.count + '건</td>' +
-        '<td><select class="inp" data-ml-fix="' + i + '" aria-label="' + esc(g.from) + ' 요청자를 누구로 볼지">' + options(opts, g.guess, '바꾸지 않음') + '</select></td>' +
-        '<td class="ml-fix-to" data-ml-fix-to="' + i + '">' + mlFixTo(g.guess) + '</td></tr>';
+        '<td><select class="inp" data-ml-fix="' + i + '" data-ml-from="' + esc(g.from) + '" aria-label="' + esc(g.from) + ' 요청자를 누구로 볼지">' + options(opts, g.guess, '바꾸지 않음') + '</select></td>' +
+        '<td class="ml-fix-to" data-ml-fix-to="' + i + '">' + mlFixTo(g.guess, g.from) + '</td></tr>';
     }).join('');
     return head +
-      '<p class="hint">값마다 누구인지 추천해 두었어요. 맞는지 확인하고, 아니면 고쳐서 <b>바꾸기</b>를 누르세요. 추천이 없는 값은 ‘바꾸지 않음’으로 두었어요.</p>' +
+      '<p class="hint">값마다 누구인지 추천해 두었어요. 맞는지 확인하고, 아니면 고쳐서 <b>바꾸기</b>를 누르세요. 추천이 없는 값은 ‘바꾸지 않음’으로 두었어요. ' +
+      '값에 직위가 적혀 있으면 그 직위로(이주영 연구원 → 주y), 없으면 지금 직위로 바뀌어요.</p>' +
       '<div class="tbl-wrap"><table class="tbl ml-fix-tbl"><thead><tr><th>지금 요청자</th><th>메일</th><th>누구인가요</th><th>바꿀 표기</th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
       '<div class="toolbar" style="margin-top:12px"><span class="spacer"></span><button class="btn primary" data-act="ml-req-fix">요청자 바꾸기</button></div></div>';
   }
-  function mlFixTo(name) {
+  function mlFixTo(name, from) {
     if (!name) return '<span class="hint">-</span>';
     var u = mlActiveUsers().filter(function (x) { return x.name === name; })[0];
-    return u ? '<b class="us-code">' + esc(personCode(u)) + '</b>' : '<span class="hint">-</span>';
+    return u ? '<b class="us-code">' + esc(mlCodeFor(u, from)) + '</b>' : '<span class="hint">-</span>';
   }
   // 고른 사람이 바뀌면 바로 옆 ‘바꿀 표기’도 바꿔 보여 줌
   document.addEventListener('change', function (e) {
     var i = e.target && e.target.getAttribute && e.target.getAttribute('data-ml-fix');
     if (i === null || i === undefined) return;
     var cell = document.querySelector('[data-ml-fix-to="' + i + '"]');
-    if (cell) cell.innerHTML = mlFixTo(e.target.value);
+    if (cell) cell.innerHTML = mlFixTo(e.target.value, e.target.getAttribute('data-ml-from'));
   });
   function mlReqFix() {
     if (!isPI()) { toast('요청자 표기 맞추기는 PI만 할 수 있어요.', 'error'); return; }
@@ -9086,7 +9161,7 @@ var Logic_ = (function () {
       var sel = document.querySelector('[data-ml-fix="' + i + '"]'), name = sel ? sel.value : '';
       var u = name && users.filter(function (x) { return x.name === name; })[0];
       if (!u) return;
-      var to = personCode(u);
+      var to = mlCodeFor(u, g.from);
       if (to === g.from) return;
       pairs.push({ from: g.from, to: to });
       total += g.count;
@@ -9758,6 +9833,7 @@ var Logic_ = (function () {
       });
     },
     'pj-reset': function () { S.pj.q = S.pj.kind = S.pj.ministry = S.pj.contract = S.pj.year = ''; renderView(); },
+    'pj-peek-ended': function () { PJ_PEEK_ENDED = !PJ_PEEK_ENDED; renderView(); },
     'pj-drag': function () {}, // 손잡이는 누르기만 하면 아무 일도 없음 (줄 클릭 → 수정 창 막기)
     'new-user': function (el) { openUserModal(null, el.getAttribute('data-name') || ''); },
     'edit-user': function (el) { openUserModal(el.getAttribute('data-name')); },
@@ -9842,7 +9918,8 @@ var Logic_ = (function () {
   document.addEventListener('change', function (e) {
     var el = e.target;
     var path = el.getAttribute && el.getAttribute('data-filter');
-    if (path && (el.tagName === 'SELECT' || el.type === 'checkbox')) setFilter(path, el);
+    // 날짜 칸(업무보고 날짜)도 고르면 바로 그 날짜로 바뀜
+    if (path && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'date')) setFilter(path, el);
     if (bizChange(el)) return;
     if (el.id === 'restore-file') { readRestoreFile(el.files[0]); el.value = ''; return; }
     if (el.id === 'import-file') readImportFile(el.files[0]);
